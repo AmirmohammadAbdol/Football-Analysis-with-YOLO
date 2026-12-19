@@ -40,6 +40,8 @@ The processing pipeline consists of the following stages:
 │
 ├── main.py
 │
+├── config.py
+|
 ├── tracking/
 │   └── tracker.py
 │
