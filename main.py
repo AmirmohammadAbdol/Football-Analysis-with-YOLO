@@ -1,6 +1,6 @@
 import cv2
 import numpy as np
-from utils.video_utlis import read_video, save_video
+from utils.video_utils import read_video, save_video
 from tracking.tracker import Tracker
 from team_assignment.team_assigner import TeamAssigner
 from transformation.transformer import ViewTransformer

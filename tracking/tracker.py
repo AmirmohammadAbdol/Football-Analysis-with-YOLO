@@ -8,7 +8,7 @@ import pickle
 import os
 import sys
 sys.path.append('..')
-from utils.video_utlis import get_center_of_bbox, get_bbox_width, get_foot_position
+from utils.video_utils import get_center_of_bbox, get_bbox_width, get_foot_position
 
 class Tracker:
     def __init__(self, model_path):
