@@ -1,9 +1,7 @@
-# transformation/transformer.py
 import cv2
 import numpy as np
 from ultralytics import YOLO
-import sys
-sys.path.append('..')
+from config import HOMOGRAPHY_RANSAC_THRESHOLD, PITCH_KEYPOINT_CONF_THRESHOLD
 
 class ViewTransformer:
     def __init__(self, pitch_model_path):
@@ -12,7 +10,7 @@ class ViewTransformer:
         self.pitch_keypoints_3d = self.get_pitch_real_world_points()
     
     def get_pitch_real_world_points(self):
-        """Define real-world coordinates for your keypoint IDs"""
+        # define real-world coordinates for keypoint IDs
         real_world_pts = {
             # Corners
             0: (0, 0),           # Top-Left corner
@@ -56,8 +54,8 @@ class ViewTransformer:
         return real_world_pts
     
     def detect_pitch_keypoints(self, frame):
-        results = self.model(frame, conf=0.3)[0]
-        if results.keypoints is None:
+        results = self.model(frame, conf=PITCH_KEYPOINT_CONF_THRESHOLD)[0]
+        if (results.keypoints is None) or (results.keypoints.xy is None) or (len(results.keypoints.xy) == 0):
             return None, None
         keypoints = results.keypoints.xy[0].cpu().numpy()
         if results.keypoints.conf is not None:
@@ -73,7 +71,6 @@ class ViewTransformer:
             return False
         src_points = []
         dst_points = []
-        used_ids = []
         reliable_ids = [0, 5, 24, 29,  # Corners
                         8, 21,          # Center of penalty spots
                         13, 14, 15, 16, # Center line
@@ -85,11 +82,10 @@ class ViewTransformer:
                 x, y = img_keypoints[kp_id]
                 conf = confidences[kp_id] if confidences is not None else 1.0
                 
-                if x > 0 and y > 0 and conf > 0.3:
+                if x > 0 and y > 0 and conf > PITCH_KEYPOINT_CONF_THRESHOLD:
                     if kp_id in self.pitch_keypoints_3d:
                         src_points.append([x, y])
                         dst_points.append(self.pitch_keypoints_3d[kp_id])
-                        used_ids.append(kp_id)
         
         if len(src_points) < 4:
             return False
@@ -98,11 +94,8 @@ class ViewTransformer:
             np.array(src_points, dtype=np.float32),
             np.array(dst_points, dtype=np.float32),
             cv2.RANSAC,
-            3.0
-        )
-           
-        return True
-
+            HOMOGRAPHY_RANSAC_THRESHOLD)
+        return self.homography_matrix is not None
 
     def transform_point(self, point):
         if self.homography_matrix is None:
@@ -112,12 +105,18 @@ class ViewTransformer:
         if transformed is not None and len(transformed[0]) > 0:
             return transformed[0][0]
         return None
+
+    def _add_pitch_positions(self, objects):
+        for object_id, obj in objects.items():
+            position = obj.get('position')
+            if position is None:
+                continue
+            pitch_position = self.transform_point(position)
+            if pitch_position is not None:
+                obj['pitch_position'] = pitch_position
     
     def add_transformed_positions_to_tracks(self, tracks, video_frames):
         last_valid_homography = None
-        transformed_players = 0
-        transformed_gks = 0
-        transformed_ball = 0
         for frame_num in range(len(tracks["players"])):
             frame = video_frames[frame_num]
             success = self.get_homography_from_frame(frame)
@@ -127,23 +126,8 @@ class ViewTransformer:
                 self.homography_matrix = last_valid_homography
             else:
                 continue
-                
-            for player_id, player in tracks["players"][frame_num].items():
-                if 'position' in player and player['position'] is not None:
-                    pitch_pos = self.transform_point(player['position'])
-                    if pitch_pos is not None:
-                        tracks["players"][frame_num][player_id]['pitch_position'] = pitch_pos
-                        transformed_players += 1            
-            for gk_id, goalkeeper in tracks["goalkeepers"][frame_num].items():
-                if 'position' in goalkeeper and goalkeeper['position'] is not None:
-                    pitch_pos = self.transform_point(goalkeeper['position'])
-                    if pitch_pos is not None:
-                        tracks["goalkeepers"][frame_num][gk_id]['pitch_position'] = pitch_pos
-                        transformed_gks += 1            
-            for ball_id, ball in tracks["ball"][frame_num].items():
-                if 'position' in ball and ball['position'] is not None:
-                    pitch_pos = self.transform_point(ball['position'])
-                    if pitch_pos is not None:
-                        tracks["ball"][frame_num][ball_id]['pitch_position'] = pitch_pos
-                        transformed_ball += 1                    
+            self._add_pitch_positions(tracks["players"][frame_num])
+            self._add_pitch_positions(tracks["goalkeepers"][frame_num])
+            self._add_pitch_positions(tracks["ball"][frame_num])
+
         return tracks

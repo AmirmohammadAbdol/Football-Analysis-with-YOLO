@@ -292,7 +292,6 @@ Player, goalkeeper, and ball positions are projected onto a synthetic top-down f
 
 ## Future Improvements
 
-* Centralized configuration file
 * Player speed estimation
 * Distance covered statistics
 * Pass detection

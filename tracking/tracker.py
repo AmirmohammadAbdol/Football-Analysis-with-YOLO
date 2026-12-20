@@ -1,14 +1,10 @@
-# tracking/tracker.py
-import cv2
 import numpy as np
 import pandas as pd
 from ultralytics import YOLO
 import supervision as sv
-import pickle
-import os
-import sys
-sys.path.append('..')
-from utils.video_utils import get_center_of_bbox, get_bbox_width, get_foot_position
+
+from utils.video_utils import get_center_of_bbox, get_foot_position
+from config import DETECTION_BATCH_SIZE, DETECTION_CONF_THRESHOLD
 
 class Tracker:
     def __init__(self, model_path):
@@ -17,9 +13,8 @@ class Tracker:
         self.id_persistence = {}
         self.next_persistent_id = 1
         self.track_class_cache = {}  # cache class for each persistent ID
-        self.track_position_history = {}  # store position history for ID recovery
     
-    def detect_frames(self, frames, batch_size=20, conf_threshold=0.6):
+    def detect_frames(self, frames, batch_size=DETECTION_BATCH_SIZE, conf_threshold=DETECTION_CONF_THRESHOLD):
         detections = []
         for i in range(0, len(frames), batch_size):
             detections_batch = self.model.predict(frames[i:i+batch_size], conf=conf_threshold)
@@ -90,7 +85,11 @@ class Tracker:
         # mapping ByteTrack's temporary IDs to persistent IDs
         # If we've seen this original_id before, use its persistent ID
         if original_id in self.id_persistence:
-            return self.id_persistence[original_id]['persistent_id']        
+            position = get_foot_position(bbox)
+            self.id_persistence[original_id]['last_frame'] = frame_num
+            self.id_persistence[original_id]['last_position'] = position
+            return self.id_persistence[original_id]['persistent_id']
+
         # check if this player was recently lost and reappeared
         position = get_foot_position(bbox)        
         # look for close positions in previous frames (within 50 pixels)
@@ -119,15 +118,15 @@ class Tracker:
     
     def add_positions_to_tracks(self, tracks):
         # add foot positions to players and center positions to ball
-        for object, object_tracks in tracks.items():
+        for object_name, object_tracks in tracks.items():
             for frame_num, track in enumerate(object_tracks):
                 for track_id, track_info in track.items():
                     bbox = track_info['bbox']
-                    if object == 'ball':
+                    if object_name == 'ball':
                         position = get_center_of_bbox(bbox)
                     else:
                         position = get_foot_position(bbox)
-                    tracks[object][frame_num][track_id]['position'] = position
+                    tracks[object_name][frame_num][track_id]['position'] = position
         return tracks
     
     def interpolate_ball_positions(self, ball_positions):
@@ -140,90 +139,6 @@ class Tracker:
         for bbox in df_ball_positions.to_numpy().tolist():
             position = get_center_of_bbox(bbox)
             ball_positions.append({
-                1: {
-                    "bbox": bbox,
-                    "position": position
-                }
+                1: {"bbox": bbox, "position": position}
             })
         return ball_positions
-    
-    def draw_ellipse(self, frame, bbox, color, track_id=None):
-        # draw ellipse under player's feet
-        y2 = int(bbox[3])
-        x_center, _ = get_center_of_bbox(bbox)
-        width = get_bbox_width(bbox)        
-        cv2.ellipse(
-            frame,
-            center=(x_center, y2),
-            axes=(int(width * 0.6), int(0.25 * width)),
-            angle=0.0,
-            startAngle=-45,
-            endAngle=235,
-            color=color,
-            thickness=1,
-            lineType=cv2.LINE_4
-        )       
-
-        rectangle_width = 24
-        rectangle_height = 12
-        x1_rect = x_center - rectangle_width // 2
-        x2_rect = x_center + rectangle_width // 2
-        y1_rect = (y2 - rectangle_height // 2) + 10
-        y2_rect = (y2 + rectangle_height // 2) + 10
-        
-        if track_id is not None:
-            cv2.rectangle(frame, (int(x1_rect), int(y1_rect)), (int(x2_rect), int(y2_rect)), color, cv2.FILLED)            
-            x1_text = x1_rect + 6
-            if track_id > 99:
-                x1_text -= 5           
-            cv2.putText(
-                frame,
-                f"{track_id}",
-                (int(x1_text), int(y1_rect + 9)),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.4,
-                (0, 0, 0),
-                1
-            )        
-        return frame
-    
-    def draw_triangle(self, frame, bbox, color):
-        # draw triangle for ball
-        y = int(bbox[1])
-        x_center, _ = get_center_of_bbox(bbox)        
-        triangle_points = np.array([
-            [x_center, y],
-            [x_center - 6, y - 12],
-            [x_center + 6, y - 12],
-        ])
-        cv2.drawContours(frame, [triangle_points], 0, color, cv2.FILLED)
-        cv2.drawContours(frame, [triangle_points], 0, (0, 0, 0), 1)        
-        return frame
-    
-    def draw_annotations_with_teams(self, video_frames, tracks, team_assigner):
-        output_video_frames = []       
-        for frame_num, frame in enumerate(video_frames):
-            frame = frame.copy()           
-            player_dict = tracks["players"][frame_num]
-            goalkeeper_dict = tracks["goalkeepers"][frame_num]
-            ball_dict = tracks["ball"][frame_num]
-            referee_dict = tracks["referees"][frame_num]            
-            for track_id, goalkeeper in goalkeeper_dict.items():
-                color = (0, 0, 0)
-                frame = self.draw_ellipse(frame, goalkeeper["bbox"], color, track_id)            
-            for track_id, player in player_dict.items():
-                team = team_assigner.get_player_team(track_id, frame, player['bbox'])
-                if team == 2:
-                    color = (154, 252, 157)
-                elif team == 1:
-                    color = (255, 255, 255)
-                else:
-                    color = (128, 128, 128)
-                frame = self.draw_ellipse(frame, player["bbox"], color, track_id)
-            for _, referee in referee_dict.items():
-                frame = self.draw_ellipse(frame, referee["bbox"], (0, 255, 255))
-            for _, ball in ball_dict.items():
-                frame = self.draw_triangle(frame, ball["bbox"], (0, 255, 0))            
-            output_video_frames.append(frame)
-        
-        return output_video_frames

@@ -3,6 +3,7 @@ import numpy as np
 from sklearn.cluster import KMeans
 from collections import defaultdict
 import cv2
+from config import PLAYER_TEAM_COLORS_BGR, UNKNOWN_TEAM_COLOR_BGR
 
 class TeamAssigner:
     def __init__(self):
@@ -14,55 +15,58 @@ class TeamAssigner:
         self.teams_assigned_flag = False
     
     def get_clustering_model(self, image):
-        """Cluster image pixels into 2 groups (player vs background)"""
+        # Cluster image pixels into 2 groups (player vs background)
         image_2d = image.reshape(-1, 3)
         kmeans = KMeans(n_clusters=2, init="k-means++", n_init=1, random_state=42)
         kmeans.fit(image_2d)
         return kmeans
 
+    def _extract_chest_pixels(self, chest_region):
+        # Filter background pixels and select suitable pixels for color clustering
+        hsv = cv2.cvtColor(chest_region, cv2.COLOR_BGR2HSV)
+        # Remove grass-colored background
+        lower_green = np.array([35, 40, 40])
+        upper_green = np.array([85, 255, 255])
+        grass_mask = cv2.inRange(hsv, lower_green, upper_green)
+        # Remove white lines
+        lower_white = np.array([0, 0, 200])
+        upper_white = np.array([180, 30, 255])
+        white_mask = cv2.inRange(hsv, lower_white, upper_white)
+        combined_mask = grass_mask | white_mask
+        filtered_pixels = chest_region[combined_mask == 0]
+        # Fallback when too few valid pixels remain
+        if len(filtered_pixels) < 50:
+            height, width = chest_region.shape[:2]
+            center_size = 20
+            center = chest_region[height // 2 - center_size // 2:height // 2 + center_size // 2,
+                                  width // 2 - center_size // 2:width // 2 + center_size // 2]
+            if center.size > 0:
+                return center.reshape(-1, 3)
+            return chest_region.reshape(-1, 3)
+        return filtered_pixels
+
     def get_player_color(self, frame, bbox):
-        """Extract dominant jersey color from player's upper body"""
+        # Extract dominant jersey color from player's upper body
         x1, y1, x2, y2 = bbox
         image = frame[int(y1):int(y2), int(x1):int(x2)]
         if image.size == 0:
             return None        
-        # focusing on center area of body to avoid background color problems
+        # Focus on the center area of the body
         height, width = image.shape[:2]
         chest_y1 = int(height * 0.2)
         chest_y2 = int(height * 0.6)
         chest_x1 = int(width * 0.2)
-        chest_x2 = int(width * 0.8)        
-        chest_region = image[chest_y1:chest_y2, chest_x1:chest_x2]        
+        chest_x2 = int(width * 0.8)
+        chest_region = image[chest_y1:chest_y2, chest_x1:chest_x2]
         if chest_region.size == 0:
-            return None        
-        hsv = cv2.cvtColor(chest_region, cv2.COLOR_BGR2HSV)        
-        # remove grass-colored background (green)
-        lower_green = np.array([35, 40, 40])
-        upper_green = np.array([85, 255, 255])
-        grass_mask = cv2.inRange(hsv, lower_green, upper_green)
-        # remove white lines
-        lower_white = np.array([0, 0, 200])
-        upper_white = np.array([180, 30, 255])
-        white_mask = cv2.inRange(hsv, lower_white, upper_white)        
-        combined_mask = grass_mask | white_mask
-        filtered_pixels = chest_region[combined_mask == 0]        
-        if len(filtered_pixels) < 50:
-            center_size = 20
-            h, w = chest_region.shape[:2]
-            center = chest_region[h//2 - center_size//2:h//2 + center_size//2,
-                                  w//2 - center_size//2:w//2 + center_size//2]
-            if center.size > 0:
-                pixels_to_cluster = center.reshape(-1, 3)
-            else:
-                pixels_to_cluster = chest_region.reshape(-1, 3)
-        else:
-            pixels_to_cluster = filtered_pixels        
-        # get the dominant color of the chest area 
-        kmeans = self.get_clustering_model(pixels_to_cluster)        
+            return None
+        pixels_to_cluster = self._extract_chest_pixels(chest_region)
+        # Get the dominant color of the chest area
+        kmeans = self.get_clustering_model(pixels_to_cluster)
         labels = kmeans.labels_
         unique, counts = np.unique(labels, return_counts=True)
         dominant_cluster = unique[np.argmax(counts)]
-        player_color = kmeans.cluster_centers_[dominant_cluster]        
+        player_color = kmeans.cluster_centers_[dominant_cluster]
         return player_color
 
     def collect_color_samples(self, tracks, frames, sample_frames=30):      
@@ -144,8 +148,4 @@ class TeamAssigner:
         return -1
     
     def get_team_color_bgr(self, team_id):
-        if team_id == 2:
-            return (154, 252, 157)  # light green
-        elif team_id == 1:
-            return (255, 255, 255)  # white
-        return (128, 128, 128)  # gray - unknown
+        return PLAYER_TEAM_COLORS_BGR.get(team_id, UNKNOWN_TEAM_COLOR_BGR)

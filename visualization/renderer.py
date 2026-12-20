@@ -1,15 +1,18 @@
-# visualization/pitch_renderer.py
 import cv2
 import numpy as np
+from config import PITCH_HEIGHT_METERS, PITCH_WIDTH_METERS, PITCH_TEAM_COLORS_BGR, UNKNOWN_TEAM_COLOR_BGR
 
 class PitchRenderer:
-    def __init__(self, pitch_width=105, pitch_height=68, scale=12):
+    # Create and render a top-down football pitch visualization.
+    def __init__(self, pitch_width=PITCH_WIDTH_METERS, pitch_height=PITCH_HEIGHT_METERS, scale=12):
+        # Initialize pitch dimensions and create the pitch template
         self.pitch_width = pitch_width
         self.pitch_height = pitch_height
         self.scale = scale
         self.pitch_template = self.create_mini_pitch_template()
     
     def create_mini_pitch_template(self):
+        # Create a top-down pitch image with standard markings
         img_width = int(self.pitch_width * self.scale)
         img_height = int(self.pitch_height * self.scale)
         
@@ -60,58 +63,45 @@ class PitchRenderer:
         cv2.ellipse(pitch, (0, img_height), (corner_radius, corner_radius), 0, 270, 360, (255, 255, 255), 1,lineType=cv2.LINE_AA)
         cv2.ellipse(pitch, (img_width, img_height), (corner_radius, corner_radius), 0, 180, 270, (255, 255, 255), 1,lineType=cv2.LINE_AA)
         return pitch
-    
-    def draw_player_on_pitch(self, pitch_img, position, track_id, team_id, team_assigner):
+
+
+    def _draw_pitch_marker(self, pitch_img, position, radius, fill_color, border_color):
         if position is None or len(position) < 2:
-            return        
+            return
         x = int(position[0] * self.scale)
         y = int(position[1] * self.scale)
-        # bound check
-        if x < 0 or x > pitch_img.shape[1] or y < 0 or y > pitch_img.shape[0]:
+        # Check image boundaries
+        if not (0 <= x < pitch_img.shape[1] and 0 <= y < pitch_img.shape[0]):
             return
-        if team_id == 2:
-            color = (255, 0, 0)
-        elif team_id == 1:
-            color = (0, 0, 255)
-        else:
-            color = (128, 128, 128)
-        radius = 7
-        cv2.circle(pitch_img, (x, y), radius, color, -1, lineType=cv2.LINE_AA)
-        cv2.circle(pitch_img, (x, y), radius, (0, 0, 0), 1, lineType=cv2.LINE_AA)
-        
-    
-    def draw_goalkeeper_on_pitch(self, pitch_img, position, track_id):
-        if position is None or len(position) < 2:
-            return
-        x = int(position[0] * self.scale)
-        y = int(position[1] * self.scale)        
-        if x < 0 or x > pitch_img.shape[1] or y < 0 or y > pitch_img.shape[0]:
-            return        
-        radius = 7
-        cv2.circle(pitch_img, (x, y), radius, (0, 0, 0), -1, lineType=cv2.LINE_AA)
-        cv2.circle(pitch_img, (x, y), radius, (200, 200, 200), 1, lineType=cv2.LINE_AA)
-    
+        cv2.circle(pitch_img, (x, y), radius, fill_color, -1, lineType=cv2.LINE_AA)
+        cv2.circle(pitch_img, (x, y), radius, border_color, 1, lineType=cv2.LINE_AA)
+
+    def draw_player_on_pitch(self, pitch_img, position, team_id):
+        color = PITCH_TEAM_COLORS_BGR.get(team_id, UNKNOWN_TEAM_COLOR_BGR)
+        self._draw_pitch_marker(pitch_img, position, 7, color, (0, 0, 0))
+
+    def draw_goalkeeper_on_pitch(self, pitch_img, position):
+        self._draw_pitch_marker(pitch_img, position, 7, (0, 0, 0), (200, 200, 200))
+
     def draw_ball_on_pitch(self, pitch_img, position):
-        if position is None or len(position) < 2:
-            return
-        x = int(position[0] * self.scale)
-        y = int(position[1] * self.scale)
-        if x < 0 or x > pitch_img.shape[1] or y < 0 or y > pitch_img.shape[0]:
-            return
-        cv2.circle(pitch_img, (x, y), 4, (255, 255, 255), -1, lineType=cv2.LINE_AA)
-        cv2.circle(pitch_img, (x, y), 4, (0, 0, 0), 1, lineType=cv2.LINE_AA)
+        self._draw_pitch_marker(pitch_img, position, 4, (255, 255, 255), (0, 0, 0))
     
     def create_overlay(self, tracks, frame_num, team_assigner):
+        # Render players, goalkeepers, and the ball on the pitch
         pitch_view = self.pitch_template.copy()
-        for gk_id, goalkeeper in tracks["goalkeepers"][frame_num].items():
-            if 'pitch_position' in goalkeeper and goalkeeper['pitch_position'] is not None:
-                self.draw_goalkeeper_on_pitch(pitch_view, goalkeeper['pitch_position'], gk_id)
+        # Draw goalkeepers
+        for goalkeeper in tracks["goalkeepers"][frame_num].values():
+            position = goalkeeper.get('pitch_position')
+            self.draw_goalkeeper_on_pitch(pitch_view, position)
+        # Draw players
         for player_id, player in tracks["players"][frame_num].items():
-            if 'pitch_position' in player and player['pitch_position'] is not None:
-                team = team_assigner.get_player_team(player_id)
-                self.draw_player_on_pitch(pitch_view, player['pitch_position'], 
-                                         player_id, team, team_assigner)
-        for ball_id, ball in tracks["ball"][frame_num].items():
-            if 'pitch_position' in ball and ball['pitch_position'] is not None:
-                self.draw_ball_on_pitch(pitch_view, ball['pitch_position'])
+            position = player.get('pitch_position')
+            if position is None:
+                continue
+            team = team_assigner.get_player_team(player_id)
+            self.draw_player_on_pitch(pitch_view, position, team)
+        # Draw ball
+        for ball in tracks["ball"][frame_num].values():
+            position = ball.get('pitch_position')
+            self.draw_ball_on_pitch(pitch_view, position)
         return pitch_view
